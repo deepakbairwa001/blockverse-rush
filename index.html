@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Blockverse Rush</title>
+<meta name="claude:search" content="Blockverse Rush is a 3D third-person block parkour game. Run and jump across floating islands through 20 levels, collect coins and unlock skins. Works with touch or keyboard.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--ink:#17213f;--sun:#ffd23f;--coral:#ff5d5d;--paper:#fff}
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none}
+html,body{height:100%;margin:0;overflow:hidden;background:#7ec8ff;font:500 17px Fredoka,system-ui,sans-serif;color:var(--ink);touch-action:none}
+canvas{position:fixed;inset:0}
+#ui{position:fixed;inset:0;display:flex;overflow:auto;padding:16px;background:#17213f88;z-index:3}
+.card{margin:auto;background:var(--paper);border:4px solid var(--ink);box-shadow:8px 8px 0 var(--ink);padding:18px;width:min(440px,100%);text-align:center}
+h1{font-size:2.5rem;line-height:.95;margin:0 0 14px;font-weight:700;text-shadow:3px 3px 0 var(--sun)}
+button{font:inherit;color:var(--ink);background:var(--sun);border:3px solid var(--ink);box-shadow:0 4px 0 var(--ink);padding:10px 20px;margin:5px;border-radius:999px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.4}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px 6px;margin-bottom:14px}.grid button{width:100%;padding:0;margin:0 0 8px;aspect-ratio:1;border-radius:50%}.grid small{display:block;font-size:12px}
+.card{border-radius:26px}#info{border-radius:999px}
+#hud{position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top,0px));display:flex;justify-content:space-between;align-items:center;z-index:2}
+#info{background:var(--paper);border:3px solid var(--ink);padding:6px 10px;font-size:14px}
+#pad,#jump{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));border-radius:50%;border:3px solid #fff;background:#17213f55;z-index:2}
+#pad{left:20px;width:130px;height:130px}#knob{position:absolute;left:39px;top:39px;width:46px;height:46px;border-radius:50%;background:#fff}
+#jump{right:20px;width:90px;height:90px;display:flex;align-items:center;justify-content:center;color:#fff}
+.card.dark{background:#2b3a67;color:#fff}.dark h1{color:var(--sun);text-shadow:none}
+.podium{display:flex;justify-content:center;align-items:flex-end;gap:6px}.podium b{width:80px;height:100px;border:4px solid var(--ink);border-radius:14px 14px 0 0;background:#cfd8ff;color:var(--ink);font-size:28px;padding-top:8px}.podium b:nth-child(2){height:140px;background:var(--sun)}.podium b:nth-child(3){height:72px;background:#ffb38a}
+.off{display:none!important}
+</style></head><body>
+<div id="hud" class="off"><div id="info"></div><button id="pause">Pause</button></div>
+<div id="pad" class="off"><div id="knob"></div></div><div id="jump" class="off">Jump</div>
+<div id="ui"><div class="card">Loading…</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),ui=$('ui');
+if(!window.THREE){ui.firstChild.textContent='Could not load the 3D library. Check your internet and reload.';throw 0}
+const KEY='bvr1';
+let save={u:1,c:0,best:{},own:[0],skin:0,mu:true,fx:true};
+try{Object.assign(save,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+if(save.best[9]!==undefined&&save.u<11)save.u=11;
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(save))}catch(e){}};
+
+// audio
+let AC,note=0;
+function beep(f,d=.1,type='square',v=.08){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+d)}
+const sfx=(...n)=>save.fx&&n.forEach((f,i)=>setTimeout(()=>beep(f),i*80));
+const tune=[262,330,392,330,294,370,440,370,349,440,523,440,392,330,294,247];
+setInterval(()=>{if(save.mu&&mode=='play')beep(tune[note++%16],.22,'triangle',.04)},260);
+addEventListener('pointerdown',()=>{AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume()});
+
+// scene
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.prepend(R.domElement);
+const cam=new THREE.PerspectiveCamera(65,1,.1,300);
+const resize=()=>{R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?78:62;cam.updateProjectionMatrix()};
+addEventListener('resize',resize);resize();
+const geo=new THREE.BoxGeometry(1,1,1),mats={};
+const mat=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c}));
+function box(parent,c,w,h,d,x=0,y=0,z=0){const m=new THREE.Mesh(geo,mat(c));m.scale.set(w,h,d);m.position.set(x,y,z);parent.add(m);return m}
+
+// hero
+const SKINS=[['Rusher',0,0xff5d5d,0x26345f],['Mint',40,0x2ec4a0,0x17456b],['Grape',90,0x9b5de5,0x32235c],['Gold',180,0xffc300,0x7a4b00]];
+let hero,limbs;
+function makeHero(){const s=SKINS[save.skin],g=new THREE.Group(),b=new THREE.Group();g.add(b);
+box(b,s[2],.7,.65,.42,0,.93);box(b,0xffd7a8,.6,.52,.52,0,1.53);box(b,s[3],.5,.18,.05,0,1.58,.28);box(b,s[2],.66,.14,.58,0,1.85);box(b,s[3],.45,.45,.2,0,.95,-.31);
+limbs=[[-.19,.62,s[3]],[.19,.62,s[3]],[-.47,1.2,s[2]],[.47,1.2,s[2]]].map(([x,y,c])=>{const p=new THREE.Group();p.position.set(x,y,0);box(p,c,.23,.62,.26,0,-.31);b.add(p);return p});
+g.body=b;return g}
+
+// levels: each letter is one section
+const NAMES=['Beginner’s World','Floating Islands','Moving Platforms','Narrow Bridges','Disappearing Blocks','Rotating Danger','Sky Bridges','Speed Challenge','Ultimate Parkour','Final Rush','Bounce Start','Belt Run','Spring Canyon','Falling Factory','Spin Tower','Lift Maze','Blink Storm','Sunset Ferry','Night Gauntlet','Blockverse Legend'];
+const PLAN=['ppcsp','pgecsgp','mpcfmcum','npncnsnc','vpcvscv','rpchcrh','nmcgufcnm','pgmcvgctcs','rvcfndcumhg','mvrcdtucfhnctgr','pjpcbpcjsp','mbmcjncvbp','gjfcbrcjeg','vbjcdnbctjm','rjbchmcnjrcp','ujncfbvcjgst','tbrcjdmchbn','fvjcrbucdtjcg','hbnjcvrmctdjcfb','mjbrcvtfcjdhucnbrjg'];
+const SKY=[0x7ec8ff,0x9ee3f0,0xffc99e,0xb9d4ff,0xc9b6ff,0xff9f8a,0x8fd3ff,0xffd166,0x7b8cde,0x4a3f8f,0x8ee3d0,0xffb3c7,0xf6c177,0xa5b4cc,0x9d8df1,0x6fc3df,0x5c6b9c,0xff8c66,0x2b3a67,0x3b1f5c];
+let scene,plats,coins,hazards,finish,cur,cy,lv=0;
+function plat(x,y,z,w,d,c,type,extra){const m=box(scene,c,w,1,d,x,y-.5,z),p=Object.assign({x,y,z,w,d,type,m,x0:x,y0:y,z0:z,t:0},extra);box(m,type=='n'?0x8ee05a:0xffffff,.94,.12,.94,0,.5);plats.push(p);return p}
+function add(gap,d,w,x=0,type='n',c=0xa9744f,extra){const z=cur-gap-d/2;cur-=gap+d;return plat(x,cy,z,w,d,c,type,extra)}
+const coin=(x,y,z)=>{const m=box(scene,0xffd23f,.5,.5,.12,x,y,z);coins.push(m)};
+const top1=p=>coin(p.x,p.y+1,p.z);
+function hazard(o){o.m=box(scene,0xe5383b,o.w,o.h,o.d,o.x,o.y,o.z);hazards.push(o)}
+const SEC={
+p(){for(let i=0;i<3;i++)top1(add(2.2,3,3,i%2?1.5:-1.5))},
+g(){for(let i=0;i<2;i++){coin(0,cy+2,cur-2);top1(add(4,4,4))}},
+s(){for(let i=0;i<3;i++){cy+=1.1;top1(add(1.8,2.6,3))}},
+e(){cy-=2;top1(add(3,4,4))},
+n(){const p=add(1,12,.9,0,'n',0xd9a066);for(let i=-1;i<2;i++)coin(0,cy+1,p.z+i*4)},
+m(){for(let i=0;i<2;i++)top1(add(2.2,3.2,3.5,0,'x',0x4d96ff,{amp:3,ph:i*3}));add(2.2,3,4)},
+f(){const z=cur-7;plat(0,cy,z,3.5,4,0x4d96ff,'z',{amp:4,ph:0});coin(0,cy+1,z);cur-=13;top1(add(1,4,4))},
+u(){top1(add(1,3.5,3.5,0,'y',0x4d96ff,{amp:2,ph:0}));cy+=4;top1(add(1.3,4,4))},
+v(){for(let i=0;i<4;i++)top1(add(2,2.5,2.8,i%2?1:-1,'v',0xc77dff));add(2,3,4)},
+d(){for(let i=0;i<4;i++)top1(add(1.8,2.5,2.8,0,'d',0xf4845f));add(2,3,4)},
+t(){for(let i=0;i<3;i++)top1(add(2,3,3,0,'t',0x2ec4b6,{ph:4.5-i*1.5}));add(2,3,4)},
+r(){const p=add(2,9,9);hazard({x:0,y:cy+.45,z:p.z,w:8,h:.5,d:.45,spin:Math.min(2.1,1.4+lv*.07)});coin(2.5,cy+1,p.z);coin(-2.5,cy+1,p.z)},
+h(){const p=add(2,13,6);for(let i=0;i<2;i++)hazard({x:0,y:cy+.65,z:p.z+3-i*6,w:1.3,h:1.3,d:1.3,amp:2.3,ph:i*3});coin(0,cy+1,p.z)},
+j(){add(1.5,3,3,0,'j',0xff4fa3);cy+=3.5;top1(add(2.5,5,4))},
+b(){const s=plats.length%2?2.5:-2.5,p=add(2,12,5,0,'b',0x495a80,{push:s});for(let i=-2;i<3;i++)box(scene,0x17213f,1.2,.16,.35,p.x+Math.sign(s),cy,p.z+i*2.2);for(let i=-1;i<2;i++)coin(0,cy+1,p.z+i*4)},
+c(){const p=add(2,4,5,0,'n',0x6b8f71);p.cp=true;p.flag=box(scene,0xffffff,.8,.5,.1,2,cy+2,p.z);box(scene,0x17213f,.1,2,.1,1.6,cy+1,p.z)}
+};
+function build(n){lv=n;scene=new THREE.Scene();scene.background=new THREE.Color(SKY[n]);scene.fog=new THREE.Fog(SKY[n],40,110);
+scene.add(new THREE.HemisphereLight(0xffffff,0x665577,.9));const l=new THREE.DirectionalLight(0xffffff,.45);l.position.set(4,9,5);scene.add(l);
+plats=[];coins=[];hazards=[];cur=-3;cy=0;plat(0,0,0,6,6,0x6b8f71,'n');
+[...PLAN[n]].forEach(k=>SEC[k]());
+const e=add(2.5,7,7,0,'n',0xffc300);finish={x:0,y:cy,z:e.z};
+[[-1.6,1.6,.5,3.2],[1.6,1.6,.5,3.2],[0,3.4,3.7,.5]].forEach(a=>box(scene,0x9b5de5,a[2],a[3],.5,a[0],cy+a[1],e.z));
+{const v=document.createElement('canvas');v.width=512;v.height=224;const g=v.getContext('2d');g.fillStyle='#17213f';g.fillRect(0,0,512,224);g.fillStyle='#ffd23f';g.fillRect(14,14,484,196);g.fillStyle='#17213f';g.textAlign='center';g.font='700 92px Fredoka,sans-serif';g.fillText('LEVEL '+(n+1),256,108);g.font='700 60px Fredoka,sans-serif';g.fillText('FINISH',256,184);
+const sg=new THREE.Mesh(new THREE.PlaneGeometry(4.2,1.84),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(v),fog:false}));sg.position.set(0,cy+4.6,e.z);scene.add(sg)}
+for(let z=8,i=0;z>cur-30;z-=11,i++){const s=i%2?1:-1,x=s*(13+i%3*4),y=-4+i%4*2;
+box(scene,0x8ee05a,5,1,5,x,y,z);box(scene,0xa9744f,3.5,2,3.5,x,y-1.5,z);box(scene,0x7a4b2a,.6,2,.6,x,y+1.5,z);box(scene,0x2d9d62,2.4,2,2.4,x,y+3,z);
+box(scene,0xffffff,6,1.2,3,-x*1.3,10+i%3*3,z-5)}
+hero=makeHero();scene.add(hero)}
+
+// game
+let mode='menu',P,spawn,lives,time,got,clock=0,yaw=0,pitch=.4,jumpT=0,air=0,squash=0;
+const keys={},stick={x:0,y:0};
+function reset(){P={x:spawn.x,y:spawn.y,z:spawn.z,vx:0,vz:0,vy:0,on:null};yaw=0;jumpT=0;plats.forEach(p=>{if(p.type=='v'||p.type=='d'){p.t=0;p.gone=false;p.y=p.y0;p.m.visible=true}})}
+function start(n){build(n);spawn={x:0,y:0,z:0};lives=5;got=0;time=0;clock=0;reset();play()}
+function show(h){ui.innerHTML='<div class="card">'+h+'</div>';ui.classList.remove('off')}
+const btn=(a,t,dis)=>`<button data-a="${a}"${dis?' disabled':''}>${t}</button>`;
+function hud(on){['hud','pad','jump'].forEach(i=>$(i).classList.toggle('off',!on))}
+function play(){mode='play';ui.classList.add('off');hud(true)}
+function screen(s,msg){mode='menu';hud(false);for(const k in keys)delete keys[k];stick.x=stick.y=0;$('knob').style.transform='';
+const home=btn('home','Main menu');
+if(s=='home')show(`<h1>BLOCKVERSE<br>RUSH</h1>${btn('go','Play')}<br>${btn('levels','Levels')}${btn('skins','Characters')}<br>${btn('set','Settings')}${btn('how','How to play')}<p>Coins: ${save.c}</p>`);
+if(s=='levels')show(`<h2>Levels</h2><div class="grid">${NAMES.map((n,i)=>`<div>${btn('l'+i,i+1,i>=save.u)}<small>${save.best[i]===undefined?'—':save.best[i].toFixed(1)+' s'}</small></div>`).join('')}</div>${home}`);
+if(s=='skins')show(`<h2>Characters</h2><p>Coins: ${save.c}</p>${SKINS.map((k,i)=>btn('s'+i,k[0]+(save.skin==i?' (in use)':save.own.includes(i)?'':' – '+k[1]+' coins'),!save.own.includes(i)&&save.c<k[1])).join('<br>')}<br>${home}`);
+if(s=='set')show(`<h2>Settings</h2>${btn('mu','Music: '+(save.mu?'on':'off'))}${btn('fx','Sounds: '+(save.fx?'on':'off'))}<br>${home}`);
+if(s=='how')show(`<h2>How to play</h2><p>Phone: left stick to move, Jump button, swipe elsewhere to turn the camera.</p><p>Computer: WASD or arrows, Space to jump, drag the mouse to look, Esc to pause.</p><p>White flags save your spot. You have 5 lives. Jump over red bars. Pink pads bounce you high. Belts push you sideways.</p>${home}`);
+if(s=='pause')show(`<h2>Paused</h2>${btn('resume','Resume')}${btn('retry','Restart level')}${home}`);
+if(s=='over')show(`<h2>${msg}</h2>${btn('retry','Retry')}${home}`);
+if(s=='win'){if(lv==19){show(`<p>All 20 levels done!</p><h1>RUSH<br>MASTER</h1><div class="podium"><b>2</b><b>1</b><b>3</b></div><p>Total coins: ${save.c}<br>Total best time: ${Object.values(save.best).reduce((x,t)=>x+t,0).toFixed(1)} s</p>${btn('l0','Play again')}${home}`);ui.firstChild.classList.add('dark')}else show(`<h2>Level completed</h2><p>${msg}</p>${btn('next','Next level')}${btn('retry','Replay')}${home}`)}}
+ui.addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;sfx(440);
+if(a=='go')start(Math.min(save.u,20)-1);else if(a=='retry')start(lv);else if(a=='next')start(lv+1);else if(a=='resume')play();
+else if(a=='mu'||a=='fx'){save[a]=!save[a];store();screen('set')}
+else if(a[0]=='l'&&a!='levels')start(+a.slice(1));
+else if(a[0]=='s'&&a.length==2){const i=+a[1];if(!save.own.includes(i)){save.c-=SKINS[i][1];save.own.push(i)}save.skin=i;store();screen('skins')}
+else screen(a)});
+$('pause').onclick=()=>screen('pause');
+function die(){sfx(200,120);if(--lives<=0)return screen('over','Out of lives');reset()}
+function win(){const t=time,first=save.best[lv]===undefined;if(first||t<save.best[lv])save.best[lv]=t;
+save.c+=got+10;save.u=Math.max(save.u,Math.min(lv+2,20));store();sfx(523,659,784,1047);screen('win',`Coins: ${got} + 10 bonus<br>Time: ${t.toFixed(1)} s`)}
+
+function step(dt){clock+=dt;time+=dt;
+for(const p of plats){const ox=p.x,oy=p.y,oz=p.z,a=clock*1.1+(p.ph||0);
+if(p.type=='x')p.x=p.x0+Math.sin(a)*p.amp;
+if(p.type=='z')p.z=p.z0+Math.cos(a*.8)*p.amp;
+if(p.type=='y')p.y=p.y0+p.amp-Math.cos(a)*p.amp;
+if(p.type=='t'){p.gone=(clock+p.ph)%4.5>3.5;p.m.visible=!p.gone&&((clock+p.ph)%4.5<2.8||clock*10%2<1)}
+if((p.type=='v'||p.type=='d')&&p.t){p.t+=dt;if(p.type=='v'){p.gone=p.t>.8&&p.t<4;p.m.visible=!p.gone&&(p.t>4||p.t*12%2<1);if(p.t>4)p.t=0}else{if(p.t>.5)p.y-=9*dt;if(p.t>4){p.t=0;p.y=p.y0}}}
+p.m.position.set(p.x,p.y-.5,p.z);
+if(P.on===p){P.x+=p.x-ox;P.y+=p.y-oy;P.z+=p.z-oz}}
+let ix=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+stick.x,iz=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0)+stick.y;
+const len=Math.hypot(ix,iz);if(len>1){ix/=len;iz/=len}
+const s=Math.sin(yaw),c=Math.cos(yaw),k=Math.min(1,dt*(P.on?14:6));
+P.vx+=((ix*c+iz*s)*7-P.vx)*k;P.vz+=((-ix*s+iz*c)*7-P.vz)*k;
+air=P.on?0:air+dt;jumpT-=dt;
+if(jumpT>0&&air<.12){P.vy=10;P.on=null;air=1;jumpT=0;sfx(520)}
+P.x+=P.vx*dt;P.z+=P.vz*dt;
+for(const p of plats){if(p.gone||P.y>p.y-.3||P.y+1.6<p.y-1)continue;const dx=P.x-p.x,dz=P.z-p.z,ox=p.w/2+.35-Math.abs(dx),oz=p.d/2+.35-Math.abs(dz);if(ox>0&&oz>0){if(ox<oz)P.x+=Math.sign(dx)*ox;else P.z+=Math.sign(dz)*oz}}
+const prev=P.y,was=P.on;P.vy=Math.max(P.vy-26*dt,-25);P.y+=P.vy*dt;P.on=null;
+if(P.vy<=0)for(const p of plats){if(!p.gone&&Math.abs(P.x-p.x)<p.w/2+.25&&Math.abs(P.z-p.z)<p.d/2+.25&&prev>=p.y-.25&&P.y<=p.y){P.y=p.y;P.vy=0;P.on=p;
+if(!was)squash=.18;if((p.type=='v'||p.type=='d')&&!p.t)p.t=.01;
+if(p.cp&&spawn.z!=p.z){spawn={x:p.x,y:p.y,z:p.z};p.flag.material=mat(0x2ec4a0);sfx(660,880)}break}}
+if(P.on&&P.on.type=='j'){P.vy=16;P.on=null;air=1;sfx(392,784)}
+if(P.on&&P.on.type=='b')P.x+=P.on.push*dt;
+for(const h of hazards){let lx=P.x-h.m.position.x,lz=P.z-h.z;
+if(h.spin){h.m.rotation.y=clock*h.spin;const a=h.m.rotation.y,q=lx*Math.cos(a)-lz*Math.sin(a);lz=lx*Math.sin(a)+lz*Math.cos(a);lx=q}else h.m.position.x=Math.sin(clock*1.7+h.ph)*h.amp;
+if(Math.abs(lx)<h.w/2+.25&&Math.abs(lz)<h.d/2+.25&&P.y<h.y+h.h/2&&P.y+1.6>h.y-h.h/2)return die()}
+for(const m of coins){if(!m.visible)continue;m.rotation.y+=dt*3;const q=m.position;if(Math.hypot(q.x-P.x,q.y-P.y-.8,q.z-P.z)<1){m.visible=false;got++;sfx(988,1319)}}
+if(Math.hypot(P.x-finish.x,P.z-finish.z)<1.5&&Math.abs(P.y-finish.y)<2)return win();
+if(lv==7&&time>100)return screen('over','Time is up');
+if(P.y<spawn.y-14)return die();
+// animate
+const run=Math.hypot(P.vx,P.vz);hero.position.set(P.x,P.y,P.z);
+if(run>.5){let d=Math.atan2(P.vx,P.vz)-hero.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));hero.rotation.y+=d*Math.min(1,dt*14)}else if(time<.1)hero.rotation.y=Math.PI;
+const sw=Math.sin(clock*13)*Math.min(run/7,1);
+limbs.forEach((l,i)=>{if(P.on){l.rotation.x=(i==0||i==3?sw:-sw);l.rotation.z=0}else{l.rotation.x=i<2?(i?.6:-.6):0;l.rotation.z=i>1?(i==2?-1:1)*(P.vy>0?2.5:1.5):0}});
+squash=Math.max(0,squash-dt);hero.body.scale.y=1-squash;hero.body.position.y=P.on&&run<.5?Math.sin(clock*3)*.025:0}
+
+function view(){const cp=Math.cos(pitch),dir=[Math.sin(yaw)*cp,Math.sin(pitch),Math.cos(yaw)*cp],t=[P.x,P.y+1.4,P.z];let dist=9;
+for(let r=1;r<9;r+=.4){const x=t[0]+dir[0]*r,y=t[1]+dir[1]*r,z=t[2]+dir[2]*r;if(plats.some(p=>!p.gone&&Math.abs(x-p.x)<p.w/2&&Math.abs(z-p.z)<p.d/2&&y<p.y&&y>p.y-1)){dist=Math.max(2,r-.5);break}}
+cam.position.set(t[0]+dir[0]*dist,t[1]+dir[1]*dist,t[2]+dir[2]*dist);cam.lookAt(t[0],t[1],t[2])}
+let last=0;
+function loop(now){requestAnimationFrame(loop);let dt=Math.min((now-last)/1000,.05);last=now;
+while(mode=='play'&&dt>0){const h=Math.min(dt,1/90);step(h);dt-=h}
+if(mode=='play')$('info').textContent=`Level ${lv+1} · Coins ${got} · Lives ${lives} · ${Math.min(99,Math.max(0,Math.round(P.z/finish.z*100)))}%`+(lv==7?` · ${Math.ceil(100-time)} s left`:'')+(spawn.z?' · Saved':'');
+view();R.render(scene,cam)}
+
+// input
+addEventListener('keydown',e=>{if(e.code=='Space'||e.code.startsWith('Arrow'))e.preventDefault();keys[e.code]=true;if(e.code=='Space'&&!e.repeat)jumpT=.14;if((e.code=='Escape'||e.code=='KeyP')&&mode=='play')screen('pause')});
+addEventListener('keyup',e=>keys[e.code]=false);
+$('jump').addEventListener('pointerdown',()=>jumpT=.14);
+let sid=null,lid=null,lx,ly;const pad=$('pad');
+function move(e){const r=pad.getBoundingClientRect();let x=(e.clientX-r.left-65)/45,y=(e.clientY-r.top-65)/45;const l=Math.max(1,Math.hypot(x,y));stick.x=x/l;stick.y=y/l;$('knob').style.transform=`translate(${stick.x*40}px,${stick.y*40}px)`}
+pad.addEventListener('pointerdown',e=>{sid=e.pointerId;pad.setPointerCapture(sid);move(e)});
+pad.addEventListener('pointermove',e=>e.pointerId==sid&&move(e));
+['pointerup','pointercancel'].forEach(n=>{pad.addEventListener(n,()=>{sid=null;stick.x=stick.y=0;$('knob').style.transform=''});addEventListener(n,e=>{if(e.pointerId==lid)lid=null})});
+R.domElement.addEventListener('pointerdown',e=>{lid=e.pointerId;lx=e.clientX;ly=e.clientY});
+addEventListener('pointermove',e=>{if(e.pointerId!=lid)return;yaw-=(e.clientX-lx)*.006;pitch=Math.max(.1,Math.min(1.1,pitch+(e.clientY-ly)*.004));lx=e.clientX;ly=e.clientY});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode=='play')screen('pause')});
+
+build(0);spawn={x:0,y:0,z:0};got=0;reset();screen('home');requestAnimationFrame(loop);
+</script></body></html>
